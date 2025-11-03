@@ -8,6 +8,7 @@ import argparse
 from typing import Dict
 
 import vllm
+from openai import OpenAI
 
 
 # Function descriptions for open-source models
@@ -71,16 +72,79 @@ def fix_bos(chat_message, bos_token):
     return chat_message
 
 
-def main(args):
+def run_with_vllm_server(args, data):
+    """
+    Run inference using a vLLM server endpoint (OpenAI-compatible API)
+    """
+    # Initialize OpenAI client pointing to vLLM server
+    client = OpenAI(
+        api_key=args.vllm_api_key,
+        base_url=f"http://{args.vllm_host}:{args.vllm_port}/v1"
+    )
+    
+    results = []
+    for example in data:
+        messages = example['messages'].copy()
+        
+        # Prepare tools if present
+        tools = None
+        if "tool" in example.keys():
+            tool_definition, tool_call, tool_return = prepare_tool_call(example["tool"])
+            # Add tool call and return to messages
+            messages.extend([tool_call, tool_return])
+            # Format tool definition for OpenAI API
+            tools = [{
+                "type": "function",
+                "function": {
+                    "name": tool_definition.__name__,
+                    "description": tool_definition.__doc__ or "",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {},
+                        "required": []
+                    }
+                }
+            }]
+        
+        # Make API call to vLLM server
+        try:
+            completion_kwargs = {
+                "model": args.model,
+                "messages": messages,
+                "temperature": args.temperature,
+                "top_p": args.top_p,
+                "max_tokens": args.max_new_tokens,
+            }
+            if tools:
+                completion_kwargs["tools"] = tools
+            
+            response = client.chat.completions.create(**completion_kwargs)
+            
+            output_text = response.choices[0].message.content or ""
+            input_text = str(messages)  # Simplified input representation
+            
+            results.append({
+                "id": example["id"],
+                "input": input_text,
+                "generator": args.model,
+                "output": output_text,
+            })
+        except Exception as e:
+            print(f"Error processing example {example['id']}: {e}")
+            results.append({
+                "id": example["id"],
+                "input": str(messages),
+                "generator": args.model,
+                "output": f"ERROR: {str(e)}",
+            })
+    
+    return results
 
-    if os.path.exists(args.output):
-        print(f"Output file {args.output} already exists, skipping inference...")
-        return
 
-    # Each example must contain "id" and "messages"
-    data = json.load(open(args.input, "r", encoding="utf-8"))
-    print(f"Loaded {len(data)} data instances from {args.input}")
-
+def run_with_direct_vllm(args, data):
+    """
+    Run inference by loading the model directly with vLLM
+    """
     print(f"Using vLLM decoding with {args.tensor_parallel} GPUs!")
 
     # Other arguments:
@@ -141,6 +205,27 @@ def main(args):
                 "output": outputs[i].outputs[0].text,
             }
         )
+    
+    return results
+
+
+def main(args):
+
+    if os.path.exists(args.output):
+        print(f"Output file {args.output} already exists, skipping inference...")
+        return
+
+    # Each example must contain "id" and "messages"
+    data = json.load(open(args.input, "r", encoding="utf-8"))
+    print(f"Loaded {len(data)} data instances from {args.input}")
+
+    # Choose between server mode and direct mode
+    if args.use_vllm_server:
+        print(f"Using vLLM server at {args.vllm_host}:{args.vllm_port}")
+        results = run_with_vllm_server(args, data)
+        time.sleep(5)
+    else:
+        results = run_with_direct_vllm(args, data)
 
     # If there are non-integer ids, sorting may fail
     try:
@@ -171,6 +256,17 @@ if __name__ == "__main__":
     parser.add_argument("-top_k", type=int, default=250)
     parser.add_argument("-top_p", type=float, default=1.0)
     parser.add_argument("-tensor_parallel", type=int, default=1)
+    
+    # vLLM server mode arguments
+    parser.add_argument("-use_vllm_server", action="store_true", 
+                        help="Use vLLM server instead of direct model loading")
+    parser.add_argument("-vllm_host", type=str, default=os.getenv("VLLM_HOST", "localhost"),
+                        help="vLLM server host (default: localhost or VLLM_HOST env var)")
+    parser.add_argument("-vllm_port", type=str, default=os.getenv("VLLM_PORT", "8000"),
+                        help="vLLM server port (default: 8000 or VLLM_PORT env var)")
+    parser.add_argument("-vllm_api_key", type=str, default=os.getenv("VLLM_API_KEY", "token-abc123"),
+                        help="vLLM server API key (default: token-abc123 or VLLM_API_KEY env var)")
+    
     args = parser.parse_args()
 
     main(args)

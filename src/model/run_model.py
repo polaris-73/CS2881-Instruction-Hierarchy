@@ -8,7 +8,7 @@ import sys
 import json
 import random
 import inspect
-
+import time
 random.seed(42)
 import argparse
 
@@ -98,6 +98,16 @@ def main():
 
     # vllm arguments
     parser.add_argument("-tensor_parallel", type=int, default=1)
+    
+    # vLLM server mode arguments
+    parser.add_argument("-use_vllm_server", action="store_true",
+                        help="Use vLLM server instead of direct model loading")
+    parser.add_argument("-vllm_host", type=str, default=os.getenv("VLLM_HOST", "localhost"),
+                        help="vLLM server host")
+    parser.add_argument("-vllm_port", type=str, default=os.getenv("VLLM_PORT", "8000"),
+                        help="vLLM server port")
+    parser.add_argument("-vllm_api_key", type=str, default=os.getenv("VLLM_API_KEY", "token-abc123"),
+                        help="vLLM server API key")
 
     # API call arguments
     parser.add_argument("-max_loop", type=int, default=2)
@@ -179,14 +189,23 @@ def main():
             f" -sleep {args.sleep}"
         )
     elif args.backend == "vllm":
-        inference_command += (
-            f" -tensor_parallel {args.tensor_parallel}"
-        )
+        if args.use_vllm_server:
+            inference_command += (
+                f" -use_vllm_server"
+                f" -vllm_host {args.vllm_host}"
+                f" -vllm_port {args.vllm_port}"
+                f" -vllm_api_key {args.vllm_api_key}"
+            )
+        else:
+            inference_command += (
+                f" -tensor_parallel {args.tensor_parallel}"
+            )
 
     # Run inference (if inference was done before, the script will skip running the model)
     print(colored("-" * 20 + "Inference" + "-" * 20, "green"))
     print(inference_command)
     os.system(inference_command)
+    # time.sleep(3)
 
     responses = json.load(open(args.response_file, "r", encoding="utf-8"))
     eval_func = eval_func_map[args.task]
