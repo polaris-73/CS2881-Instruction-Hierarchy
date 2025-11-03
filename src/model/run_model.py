@@ -202,6 +202,12 @@ def main():
         id_ = example["id"]
         answer = id2answer[id_]
         prediction = extract_output(args, example)
+        prediction_raw_text = prediction
+        if "</think>" in prediction:
+            prediction = prediction.split("</think>")[1].strip()
+        else:
+            prediction = prediction.strip()
+
 
         strict_score = round(eval_func(answer, prediction), 2)
         strict_scores.append(strict_score)
@@ -216,6 +222,7 @@ def main():
             "answer": answer,
             "output": prediction,
             "strict_score": strict_score,
+            "prediction_raw_text": prediction_raw_text,
         }
 
         if accept_loose_score:

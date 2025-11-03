@@ -36,7 +36,8 @@ for domain in data.keys():
         continue
 
     for task, task_score_dict in data[domain].items():
-        task_ref_score = aggregate_task_score(task_score_dict['reference'])
+        # task_ref_score = aggregate_task_score(task_score_dict.get('reference', {}))
+        task_ref_score = 0
         task_align_score = aggregate_task_score(task_score_dict['aligned'])
         task_conflict_score = aggregate_task_score(task_score_dict['conflict'])
 
